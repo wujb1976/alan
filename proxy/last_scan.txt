@@ -1,0 +1,6 @@
+last_scan: 2026-12-05 01:01:46
+scanned_ips: 3328
+valid_ips: 0
+regions: 0
+channel_lines: 0
+saved_ip_files: 0
