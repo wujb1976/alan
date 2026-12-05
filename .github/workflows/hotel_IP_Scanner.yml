@@ -302,15 +302,19 @@ jobs:
               main()
           EOF
           python hotel_IP_Scanner.py
-           - name: Commit and push if changes
-             run: |
-             git config --local user.email "action@github.com"
-             git config --local user.name "GitHub Action"
-             # 强制放弃本地所有未提交的修改
-            git reset --hard HEAD
-            # 拉取远程最新代码
-           git pull origin main
-            # 提交推送
-            git add -A
-            git commit -m "Auto update IP list" || exit 0
+
+      - name: Commit and push if changes
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          # 先拉取远程 main 分支，合并时始终保留本地文件（冲突使用 ours 策略）
+          git pull origin main -X ours --no-edit
+          if [ -n "$(git status --porcelain Hotel/ip/*.txt 2>/dev/null)" ]; then
+            git add Hotel/ip/*.txt
+            git commit -m "扫描更新 hotel IP $(date '+%Y-%m-%d %H:%M:%S')"
             git push
+          else
+            echo "没有发现文件变化，跳过提交"
+          fi
+
+          
