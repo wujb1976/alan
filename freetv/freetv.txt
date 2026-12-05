@@ -1,5 +1,5 @@
 #genre#
-更新时间,20260826 18:56:08
+更新时间,20261205 10:54:30
 
 央视频道,#genre#
 CCTV1,https://t.freetv.fun/live/cctv1zong-he-2.m3u8
@@ -1203,7 +1203,6 @@ CHC动作电影,https://t.freetv.fun/live/chcdong-zuo-dian-ying-2.m3u8
 上海新闻综合,https://t.freetv.fun/live/shang-hai-xin-wen-zong-he.m3u8
 上海新闻综合,https://t.freetv.fun/live/shang-hai-xin-wen-zong-he-2.m3u8
 上海都市,https://t.freetv.fun/live/shang-hai-du-shi-2.m3u8
-生活时尚,https://t.freetv.fun/live/sheng-huo-shi-shang.m3u8
 哈哈炫动,https://t.freetv.fun/live/ha-ha-xuan-dong-1.m3u8
 哈哈炫动,https://t.freetv.fun/live/ha-ha-xuan-dong-2.m3u8
 动漫秀场,https://t.freetv.fun/live/dong-man-xiu-chang.m3u8
@@ -1533,6 +1532,7 @@ TVB星河,https://t.freetv.fun/live/tvbxing-he.m3u8
 电影1,https://t.freetv.fun/live/mytime-movie-network-2.m3u8
 公共新闻,https://t.freetv.fun/live/gong-gong-xin-wen-2.m3u8
 公共新闻,https://t.freetv.fun/live/gong-gong-xin-wen.m3u8
+生活时尚,https://t.freetv.fun/live/sheng-huo-shi-shang.m3u8
 生活时尚,https://t.freetv.fun/live/sheng-huo-shi-shang.m3u8
 经济科教,https://t.freetv.fun/live/jing-ji-ke-jiao-5.m3u8
 经济科教,https://t.freetv.fun/live/jing-ji-ke-jiao-3.m3u8

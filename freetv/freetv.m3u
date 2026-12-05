@@ -2397,8 +2397,6 @@ https://t.freetv.fun/live/shang-hai-xin-wen-zong-he.m3u8
 https://t.freetv.fun/live/shang-hai-xin-wen-zong-he-2.m3u8
 #EXTINF:-1 tvg-name="上海都市" tvg-logo="https://codeberg.org/ou-yang/TV/raw/branch/main/LOGO/上海都市.png" group-title="上海", 上海都市
 https://t.freetv.fun/live/shang-hai-du-shi-2.m3u8
-#EXTINF:-1 tvg-name="生活时尚" tvg-logo="https://codeberg.org/ou-yang/TV/raw/branch/main/LOGO/生活时尚.png" group-title="上海", 生活时尚
-https://t.freetv.fun/live/sheng-huo-shi-shang.m3u8
 #EXTINF:-1 tvg-name="哈哈炫动" tvg-logo="https://codeberg.org/ou-yang/TV/raw/branch/main/LOGO/哈哈炫动.png" group-title="上海", 哈哈炫动
 https://t.freetv.fun/live/ha-ha-xuan-dong-1.m3u8
 #EXTINF:-1 tvg-name="哈哈炫动" tvg-logo="https://codeberg.org/ou-yang/TV/raw/branch/main/LOGO/哈哈炫动.png" group-title="上海", 哈哈炫动
@@ -3027,6 +3025,8 @@ https://t.freetv.fun/live/mytime-movie-network-2.m3u8
 https://t.freetv.fun/live/gong-gong-xin-wen-2.m3u8
 #EXTINF:-1 tvg-name="公共新闻" tvg-logo="https://codeberg.org/ou-yang/TV/raw/branch/main/LOGO/公共新闻.png" group-title="其它", 公共新闻
 https://t.freetv.fun/live/gong-gong-xin-wen.m3u8
+#EXTINF:-1 tvg-name="生活时尚" tvg-logo="https://codeberg.org/ou-yang/TV/raw/branch/main/LOGO/生活时尚.png" group-title="其它", 生活时尚
+https://t.freetv.fun/live/sheng-huo-shi-shang.m3u8
 #EXTINF:-1 tvg-name="生活时尚" tvg-logo="https://codeberg.org/ou-yang/TV/raw/branch/main/LOGO/生活时尚.png" group-title="其它", 生活时尚
 https://t.freetv.fun/live/sheng-huo-shi-shang.m3u8
 #EXTINF:-1 tvg-name="经济科教" tvg-logo="https://codeberg.org/ou-yang/TV/raw/branch/main/LOGO/经济科教.png" group-title="其它", 经济科教

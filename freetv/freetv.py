@@ -1,16 +1,31 @@
-import urllib.request
-import ssl
-import socket
-import statistics
+import argparse
 import os
 import re
-from urllib.parse import urlparse
-from datetime import datetime, timedelta, timezone
-import concurrent.futures
+import socket
+import ssl
+import statistics
+import sys
+import threading
 import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 # 禁用SSL警告
 ssl._create_default_https_context = ssl._create_unverified_context
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_TEMPLATE_FILE = os.path.join(SCRIPT_DIR, "dome.txt")
+DEFAULT_OUTPUT_DIR = SCRIPT_DIR
+DEFAULT_SOURCE_URLS = [
+    "https://freetv.fun/test_channels_original_new.txt",
+]
+DEFAULT_EPG_URL = (
+    "https://gh-proxy.com/https://raw.githubusercontent.com/adminouyang/231006/"
+    "refs/heads/main/py/TV/EPG/epg.xml"
+)
 
 # ====================== 配置类 ======================
 class SpeedTestConfig:
@@ -49,6 +64,7 @@ class SpeedTestEngine:
         self.failed_urls = set()
         self.cache = {}
         self.cache_ttl = 300
+        self._lock = threading.RLock()
         self.stats = {
             'total_tested': 0,
             'passed': 0,
@@ -72,16 +88,18 @@ class SpeedTestEngine:
     def _is_cached(self, url, group_name):
         """检查是否有缓存结果"""
         cache_key = f"{self._clean_url(url)}_{group_name}"
-        if cache_key in self.cache:
-            result, timestamp = self.cache[cache_key]
-            if time.time() - timestamp < self.cache_ttl:
-                return result
+        with self._lock:
+            if cache_key in self.cache:
+                result, timestamp = self.cache[cache_key]
+                if time.time() - timestamp < self.cache_ttl:
+                    return result
         return None
     
     def _set_cache(self, url, group_name, result):
         """设置缓存"""
         cache_key = f"{self._clean_url(url)}_{group_name}"
-        self.cache[cache_key] = (result, time.time())
+        with self._lock:
+            self.cache[cache_key] = (result, time.time())
         
     def _check_url_safety(self, url):
         """URL安全检查"""
@@ -99,12 +117,14 @@ class SpeedTestEngine:
             
     def _get_speed_with_retry(self, url, group_name, channel_name, retry_count=0):
         """带重试的测速函数 - 增加channel_name参数"""
-        if url in self.failed_urls and retry_count == 0:
-            return 0.0
+        with self._lock:
+            if url in self.failed_urls and retry_count == 0:
+                return 0.0
             
         cached_result = self._is_cached(url, group_name)
         if cached_result is not None:
-            self.stats['cached'] += 1
+            with self._lock:
+                self.stats['cached'] += 1
             return cached_result
             
         is_deep = True  # 所有频道都进行深度测速
@@ -133,22 +153,26 @@ class SpeedTestEngine:
             
         except urllib.error.HTTPError as e:
             if e.code in [403, 404, 500, 502, 503]:
-                self.failed_urls.add(url)
+                with self._lock:
+                    self.failed_urls.add(url)
                 return 0.0
             elif retry_count < self.config.MAX_RETRIES:
                 time.sleep(self.config.RETRY_DELAY * (retry_count + 1))
-                self.stats['retried'] += 1
+                with self._lock:
+                    self.stats['retried'] += 1
                 return self._get_speed_with_retry(url, group_name, channel_name, retry_count + 1)
             else:
                 return 0.0
                 
-        except (urllib.error.URLError, socket.timeout) as e:
+        except (urllib.error.URLError, socket.timeout):
             if retry_count < self.config.MAX_RETRIES:
                 time.sleep(self.config.RETRY_DELAY * (retry_count + 1))
-                self.stats['retried'] += 1
+                with self._lock:
+                    self.stats['retried'] += 1
                 return self._get_speed_with_retry(url, group_name, channel_name, retry_count + 1)
             else:
-                self.failed_urls.add(url)
+                with self._lock:
+                    self.failed_urls.add(url)
                 return 0.0
                 
         except Exception as e:
@@ -185,7 +209,10 @@ class SpeedTestEngine:
                 
             if len(speed_samples) >= 5:
                 median_speed = statistics.median(speed_samples)
-                filtered_speeds = [s for s in speed_samples if 0.5 <= s/median_speed <= 2.0]
+                if median_speed > 0:
+                    filtered_speeds = [s for s in speed_samples if 0.5 <= s / median_speed <= 2.0]
+                else:
+                    filtered_speeds = []
                 if filtered_speeds:
                     avg_speed = sum(filtered_speeds) / len(filtered_speeds)
                 else:
@@ -204,9 +231,10 @@ class SpeedTestEngine:
                 
             final_speed = avg_speed * (0.7 + 0.3 * stability)
             
-            self.stats['max_speed'] = max(self.stats['max_speed'], final_speed)
-            self.stats['min_speed'] = min(self.stats['min_speed'], final_speed)
-            self.stats['speed_samples'].append(final_speed)
+            with self._lock:
+                self.stats['max_speed'] = max(self.stats['max_speed'], final_speed)
+                self.stats['min_speed'] = min(self.stats['min_speed'], final_speed)
+                self.stats['speed_samples'].append(final_speed)
             
             ttfb_ms = ttfb * 1000
             
@@ -215,9 +243,10 @@ class SpeedTestEngine:
             channel_display = channel_name[:20] if len(channel_name) > 20 else channel_name
             url_display = url[:60] if len(url) > 60 else url
             
-            print(f"  ✓ 频道: {channel_display:<20} | 链接: {url_display:<60} | "
-                  f"下载: {downloaded/1024:6.1f}KB | 速度: {final_speed:7.1f}KB/s | "
-                  f"TTFB: {ttfb_ms:5.1f}ms")
+            with self._lock:
+                print(f"  ✓ 频道: {channel_display:<20} | 链接: {url_display:<60} | "
+                      f"下载: {downloaded/1024:6.1f}KB | 速度: {final_speed:7.1f}KB/s | "
+                      f"TTFB: {ttfb_ms:5.1f}ms")
                   
             return final_speed
             
@@ -266,7 +295,7 @@ class ChannelTemplate:
                     # 处理分类行
                     parts = line.split('#genre#')
                     if len(parts) > 0:
-                        current_category = parts[0].replace("📡", "").strip()
+                        current_category = parts[0].replace("📡", "").strip().rstrip(',')
                         if current_category and current_category not in self.categories:
                             self.categories.append(current_category)
                             self.category_channels[current_category] = []
@@ -276,7 +305,15 @@ class ChannelTemplate:
                     if len(parts) > 0:
                         main_channel = parts[0]
                         aliases = parts
-                        
+
+                        # 同一主频道只保留在最后一个分类中，避免输出重复
+                        previous_category = self.main_channels.get(main_channel)
+                        if previous_category and previous_category != current_category:
+                            self.category_channels[previous_category] = [
+                                channel for channel in self.category_channels[previous_category]
+                                if channel != main_channel
+                            ]
+
                         # 记录主频道分类
                         self.main_channels[main_channel] = current_category
                         
@@ -304,6 +341,21 @@ class ChannelTemplate:
         """根据别名获取主频道名称"""
         return self.channel_map.get(channel_name, channel_name)
     
+    def add_unmatched_channel(self, channel_name):
+        """把模板中没有的频道加入“其它”分类，避免生成时被静默丢弃"""
+        channel_name = channel_name.strip()
+        if not channel_name:
+            return
+        if "其它" not in self.categories:
+            self.categories.append("其它")
+            self.category_channels["其它"] = []
+        if channel_name not in self.main_channels:
+            self.main_channels[channel_name] = "其它"
+        if channel_name not in self.category_channels["其它"]:
+            self.category_channels["其它"].append(channel_name)
+        if channel_name not in self.channel_map:
+            self.channel_map[channel_name] = channel_name
+    
     def get_category(self, channel_name):
         """根据频道名称获取分类"""
         main_channel = self.get_main_channel(channel_name)
@@ -330,184 +382,188 @@ class ChannelTemplate:
 
 
 # ====================== 批量测速函数 ======================
-def batch_speed_test_optimized(channel_list, template):
-    """优化的批量测速函数 - 返回每个主频道的所有源（按速度排序）"""
+def batch_speed_test_optimized(channel_list, template, skip_speedtest=False):
+    """测速并返回每个主频道的所有源（按速度排序）"""
     config = SpeedTestConfig()
     engine = SpeedTestEngine(config)
-    
-    print(f"开始对 {len(channel_list)} 个频道源进行速度测试...")
-    print("-" * 100)
-    
+
     # 按主频道分组，每个主频道可能有多个源
     channels_by_main = {}
     for channel_name, channel_url in channel_list:
         main_channel = template.get_main_channel(channel_name)
-        if main_channel not in channels_by_main:
-            channels_by_main[main_channel] = []
-        channels_by_main[main_channel].append((channel_name, channel_url))
-    
-    # 测试每个主频道的所有源
-    all_channels = {}  # 主频道 -> 列表[(URL, 速度)]
+        channels_by_main.setdefault(main_channel, []).append((channel_name, channel_url))
+
     total_to_test = sum(len(sources) for sources in channels_by_main.values())
-    completed = 0
-    
-    for main_channel, sources in channels_by_main.items():
-        print(f"\n📺 测试频道: {main_channel} ({len(sources)} 个源)")
-        print("-" * 100)
-        
-        source_results = []
-        
-        for channel_name, channel_url in sources:
-            completed += 1
-            # 修改这里，传递频道名参数
-            speed = engine._get_speed_with_retry(channel_url, "freetv", channel_name)
-            
-            if speed >= config.SPEED_THRESHOLD:
-                source_results.append((channel_url, speed))
-            else:
-                # 如果速度不达标，也记录但标记为失败
-                source_results.append((channel_url, speed))
-        
-        # 按速度从大到小排序
-        if source_results:
-            source_results.sort(key=lambda x: x[1], reverse=True)
-            all_channels[main_channel] = source_results
-            
-            # 显示这个频道的测试结果摘要
-            fast_sources = [s for s in source_results if s[1] >= config.SPEED_THRESHOLD]
-            print(f"\n  📊 {main_channel} 测试结果: 通过 {len(fast_sources)}/{len(source_results)} 个源")
-            for i, (url, speed) in enumerate(source_results[:3], 1):  # 只显示前3个
-                status = "✅" if speed >= config.SPEED_THRESHOLD else "❌"
-                print(f"    {status} 第{i}名: {speed:7.1f}KB/s")
-        
-        # 进度显示
-        if completed % 5 == 0 or completed == total_to_test:
-            current_passed = sum(len([s for s in sources if s[1] >= config.SPEED_THRESHOLD]) 
-                               for sources in all_channels.values())
-            pass_rate = (current_passed / completed * 100) if completed > 0 else 0
-            print(f"\n📈 进度: {completed}/{total_to_test} 个源 ({completed/total_to_test*100:.1f}%) | "
-                  f"通过: {current_passed} 个源 ({pass_rate:.1f}%)")
-            print("-" * 100)
-    
+    all_channels = {}
+
+    print(f"开始对 {total_to_test} 个频道源进行速度测试...")
+    print("-" * 100)
+
+    if skip_speedtest:
+        # 本地/离线验证模式：保留原顺序，越靠前视为越快
+        for main_channel, sources in channels_by_main.items():
+            count = len(sources)
+            all_channels[main_channel] = [
+                (url, float(count - index)) for index, (_, url) in enumerate(sources)
+            ]
+    elif total_to_test:
+        results = {main_channel: [] for main_channel in channels_by_main}
+        tasks = [
+            (main_channel, channel_name, channel_url)
+            for main_channel, sources in channels_by_main.items()
+            for channel_name, channel_url in sources
+        ]
+        completed = 0
+
+        with ThreadPoolExecutor(max_workers=config.MAX_WORKERS) as executor:
+            future_map = {
+                executor.submit(
+                    engine._get_speed_with_retry, channel_url, "freetv", channel_name
+                ): (main_channel, channel_url)
+                for main_channel, channel_name, channel_url in tasks
+            }
+            for future in as_completed(future_map):
+                main_channel, channel_url = future_map[future]
+                try:
+                    speed = future.result()
+                except Exception:
+                    speed = 0.0
+                results[main_channel].append((channel_url, speed))
+                completed += 1
+                if completed % 100 == 0 or completed == total_to_test:
+                    done_sources = [item for items in results.values() for item in items]
+                    passed = sum(
+                        1 for _, speed in done_sources if speed >= config.SPEED_THRESHOLD
+                    )
+                    print(
+                        f"\n📈 进度: {completed}/{total_to_test} 个源 "
+                        f"({completed / total_to_test * 100:.1f}%) | 通过: {passed} 个源"
+                    )
+
+        for main_channel, source_results in results.items():
+            # 相同速度时按 URL 排序，保证输出可重复
+            source_results.sort(key=lambda item: (-item[1], item[0]))
+            if source_results:
+                all_channels[main_channel] = source_results
+                fast_sources = [
+                    item for item in source_results if item[1] >= config.SPEED_THRESHOLD
+                ]
+                print(
+                    f"\n  📊 {main_channel} 测试结果: "
+                    f"通过 {len(fast_sources)}/{len(source_results)} 个源"
+                )
+                for index, (url, speed) in enumerate(source_results[:3], 1):
+                    status = "✅" if speed >= config.SPEED_THRESHOLD else "❌"
+                    print(f"    {status} 第{index}名: {speed:7.1f}KB/s")
+
     engine.stats['total_tested'] = total_to_test
-    engine.stats['passed'] = sum(len([s for s in sources if s[1] >= config.SPEED_THRESHOLD]) 
-                               for sources in all_channels.values())
+    engine.stats['passed'] = sum(
+        1
+        for sources in all_channels.values()
+        for _, speed in sources
+        if speed >= config.SPEED_THRESHOLD
+    )
     engine.stats['failed'] = total_to_test - engine.stats['passed']
-    
-    # 计算最终统计
+
     stats = engine.get_stats()
-    
+
     print("\n" + "=" * 100)
     print("🎉 速度测试完成!")
     print("=" * 100)
-    print(f"📊 统计信息:")
+    print("📊 统计信息:")
     print(f"  总计测试: {stats['total_tested']} 个频道源")
     print(f"  通过测试: {stats['passed']} 个源 (速度 ≥ {config.SPEED_THRESHOLD} KB/s)")
     print(f"  失败: {stats['failed']} 个源")
-    
+
     if stats['total_tested'] > 0:
         pass_rate = stats['passed'] / stats['total_tested'] * 100
         print(f"  通过率: {pass_rate:.1f}%")
         print(f"  平均速度: {stats['avg_speed']:.1f} KB/s")
         print(f"  最高速度: {stats['max_speed']:.1f} KB/s")
-        print(f"  最低速度: {stats['min_speed']:.1f} KB/s" if stats['min_speed'] != float('inf') else "  最低速度: 0.0 KB/s")
-    
+        min_speed = 0.0 if stats['min_speed'] == float('inf') else stats['min_speed']
+        print(f"  最低速度: {min_speed:.1f} KB/s")
+
     print("=" * 100)
-    
+
     return all_channels, stats
 
 
 # ====================== 文件输出 ======================
-def save_freetv_files(all_channels, template, epg_url, output_dir="freetv"):
-    """保存输出文件 - 每个频道输出多个源，按速度排序"""
-    
-    # 确保输出目录存在
+def save_freetv_files(all_channels, template, epg_url, output_dir=DEFAULT_OUTPUT_DIR):
+    """保存输出文件，并统计真正写入文件的频道和源数量"""
     os.makedirs(output_dir, exist_ok=True)
-    
-    # 获取当前时间
+
     utc_time = datetime.now(timezone.utc)
     beijing_time = utc_time + timedelta(hours=8)
     formatted_time = beijing_time.strftime("%Y%m%d %H:%M:%S")
-    
-    # 1. 保存freetv.txt文件
+
     txt_file = os.path.join(output_dir, "freetv.txt")
-    txt_lines = ["#genre#", f"更新时间,{formatted_time}", ""]
-    
-    # 2. 保存freetv.m3u文件
     m3u_file = os.path.join(output_dir, "freetv.m3u")
-    m3u_lines = [
-        f'#EXTM3U x-tvg-url="{epg_url}"'
-    ]
-    
+    stats_file = os.path.join(output_dir, "freetv_stats.txt")
+
+    txt_lines = ["#genre#", f"更新时间,{formatted_time}", ""]
+    m3u_lines = [f'#EXTM3U x-tvg-url="{epg_url}"']
+
+    written_channels = 0
+    written_sources = 0
+    category_stats = []
+
     # 按分类和模板顺序输出
     for category in template.categories:
-        # 获取该分类下的主频道（按模板顺序）
         main_channels_in_category = template.get_channels_by_category(category)
-        
-        # 过滤出已通过测速的频道
-        available_channels_in_category = []
-        for main_channel in main_channels_in_category:
-            if main_channel in all_channels:
-                available_channels_in_category.append(main_channel)
-        
-        if not available_channels_in_category:
+        available_channels = [
+            channel for channel in main_channels_in_category if channel in all_channels
+        ]
+        if not available_channels:
             continue
-        
-        # 修正：去除分类名中可能存在的逗号，确保只保留一个逗号
+
         safe_category = category.replace(',', '')
-        
-        # 在txt文件中添加分类标题
         txt_lines.append(f"{safe_category},#genre#")
-        
-        # 输出该分类下的所有频道
-        for main_channel in available_channels_in_category:
-            sources = all_channels[main_channel]
-            
-            # txt格式：每个源一行
-            for url, speed in sources:
-                # 修正：去除频道名和URL中可能存在的逗号，避免输出多余逗号
-                txt_lines.append(f"{main_channel.replace(',', '')},{url.replace(',', '')}")
-            
-            # m3u格式：每个源一个条目
+        category_sources = 0
+
+        for main_channel in available_channels:
+            sources = all_channels.get(main_channel, [])
+            if not sources:
+                continue
+
+            safe_main = main_channel.replace(',', '')
             logo_url = template.get_logo_url(main_channel)
-            for url, speed in sources:
-                # 修正：去除频道名和URL中的逗号
-                safe_main = main_channel.replace(',', '')
+
+            for url, _speed in sources:
                 safe_url = url.replace(',', '')
+                txt_lines.append(f"{safe_main},{safe_url}")
                 m3u_lines.extend([
-                    f'#EXTINF:-1 tvg-name="{safe_main}" tvg-logo="{logo_url}" group-title="{safe_category}", {safe_main}',
-                    safe_url
+                    f'#EXTINF:-1 tvg-name="{safe_main}" tvg-logo="{logo_url}" '
+                    f'group-title="{safe_category}", {safe_main}',
+                    safe_url,
                 ])
-    
-    # 保存txt文件
+                category_sources += 1
+
+        written_channels += len(available_channels)
+        written_sources += category_sources
+        category_stats.append(
+            (category, len(available_channels), len(main_channels_in_category), category_sources)
+        )
+
     with open(txt_file, 'w', encoding='utf-8') as f:
         f.write('\n'.join(txt_lines))
-    
-    total_sources = sum(len(sources) for sources in all_channels.values())
-    print(f"已保存: {txt_file} ({total_sources} 个频道源)")
-    
-    # 保存m3u文件
     with open(m3u_file, 'w', encoding='utf-8') as f:
         f.write('\n'.join(m3u_lines))
-    
-    print(f"已保存: {m3u_file} ({total_sources} 个频道源)")
-    
-    # 保存统计信息
-    stats_file = os.path.join(output_dir, "freetv_stats.txt")
+
+    print(f"已保存: {txt_file} ({written_sources} 个频道源)")
+    print(f"已保存: {m3u_file} ({written_sources} 个频道源)")
+
     with open(stats_file, 'w', encoding='utf-8') as f:
         f.write(f"更新时间: {formatted_time}\n")
-        f.write(f"总频道数: {len(all_channels)}\n")
-        f.write(f"总源数: {total_sources}\n")
-        f.write(f"平均每个频道源数: {total_sources/len(all_channels) if all_channels else 0:.1f}\n")
-        f.write(f"分类统计:\n")
-        for category in template.categories:
-            if category in template.category_channels:
-                total_channels = len(template.category_channels[category])
-                available_channels = [c for c in template.category_channels[category] if c in all_channels]
-                available_sources = sum(len(all_channels[c]) for c in available_channels)
-                f.write(f"  {category}: {len(available_channels)}/{total_channels} 个频道, {available_sources} 个源\n")
-    
-    return txt_file, m3u_file
+        f.write(f"总频道数: {written_channels}\n")
+        f.write(f"总源数: {written_sources}\n")
+        avg_sources = written_sources / written_channels if written_channels else 0
+        f.write(f"平均每个频道源数: {avg_sources:.1f}\n")
+        f.write("分类统计:\n")
+        for category, available, total, sources in category_stats:
+            f.write(f"  {category}: {available}/{total} 个频道, {sources} 个源\n")
+
+    return txt_file, m3u_file, written_channels, written_sources
 
 
 # ====================== 主程序 ======================
@@ -518,142 +574,155 @@ def clean_channel_name(name):
     # 移除开头和结尾的空格
     return cleaned.strip()
 
-def fetch_channel_list_from_url(url):
+def decode_response(data):
+    """兼容 UTF-8 / UTF-8 BOM / GB18030 编码的源列表"""
+    for encoding in ('utf-8-sig', 'gb18030', 'utf-8'):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode('utf-8', errors='replace')
+
+
+def parse_channel_text(text, source_label):
+    """从 TXT/M3U 文本中解析 频道名,URL 条目"""
+    channels = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or "#genre#" in line or "," not in line or "://" not in line:
+            continue
+        channel_name, channel_address = line.split(',', 1)
+        channel_address = channel_address.strip()
+        if channel_address.startswith(('http://', 'https://')):
+            channels.append((clean_channel_name(channel_name), channel_address))
+    print(f"从 {source_label} 解析到 {len(channels)} 个有效频道源")
+    return channels
+
+
+def fetch_channel_list_from_url(url, timeout=15):
     """从单个URL获取频道列表"""
     try:
-        req = urllib.request.Request(url)
-        req.add_header('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3')
-
-        with urllib.request.urlopen(req) as response:
+        req = urllib.request.Request(url, headers=SpeedTestConfig.HEADERS)
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             data = response.read()
-            text = data.decode('utf-8')
-            lines = text.split('\n')
-            print(f"从 {url} 获取到 {len(lines)} 行数据")
-            
-            channels = []
-            for line in lines:
-                line = line.strip()
-                if "#genre#" not in line and "," in line and "://" in line:
-                    try:
-                        channel_name, channel_address = line.split(',', 1)
-                        if channel_address.startswith(('http://', 'https://')):
-                            # 清理频道名称
-                            clean_name = clean_channel_name(channel_name)
-                            channels.append((clean_name, channel_address))
-                    except:
-                        continue
-                        
-            print(f"从 {url} 解析到 {len(channels)} 个有效频道")
-            return channels
-            
+        return parse_channel_text(decode_response(data), url)
     except Exception as e:
         print(f"获取频道列表失败 {url}: {e}")
         return []
 
-def main():
-    # 初始化配置
-    config = SpeedTestConfig()
-    
-    # 1. 加载频道模板
+
+def load_channels_from_file(path):
+    """从本地文件读取频道列表（用于离线验证或故障恢复）"""
+    with open(path, 'rb') as f:
+        text = decode_response(f.read())
+    return parse_channel_text(text, path)
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="IPTV 频道源测速与列表生成")
+    parser.add_argument(
+        "--source", action="append", dest="sources",
+        help="频道源列表 URL，可重复指定；默认使用内置源",
+    )
+    parser.add_argument(
+        "--local-file", help="从本地 TXT/M3U 读取频道源（离线验证/故障恢复）",
+    )
+    parser.add_argument(
+        "--template", default=DEFAULT_TEMPLATE_FILE, help="频道模板文件路径",
+    )
+    parser.add_argument(
+        "--output-dir", default=DEFAULT_OUTPUT_DIR, help="输出目录",
+    )
+    parser.add_argument(
+        "--skip-speedtest", action="store_true",
+        help="跳过网络测速，仅保留输入顺序（用于本地验证）",
+    )
+    args = parser.parse_args(argv)
+
     print("=" * 60)
     print("IPTV频道源处理脚本 (多源版本)")
     print("=" * 60)
-    
-    template = ChannelTemplate("freetv/dome.txt")
+
+    template = ChannelTemplate(args.template)
     if not template.load_template():
-        return
-    
-    # 2. 从多个URL获取频道列表
-    print("\n从多个网络源获取频道列表...")
-    
-    # 定义多个源URLhttps://gh-proxy.com/
-    source_urls = [
-        "https://freetv.fun/test_channels_original_new.txt"
-    ]
-    
-    all_channels = []
-    
-    for url in source_urls:
-        channels = fetch_channel_list_from_url(url)
-        all_channels.extend(channels)
-    
+        return 1
+
+    if args.local_file:
+        print(f"\n从本地文件读取频道源: {args.local_file}")
+        all_channels = load_channels_from_file(args.local_file)
+    else:
+        print("\n从网络源获取频道列表...")
+        env_sources = os.environ.get("FREETV_SOURCE_URLS", "")
+        source_urls = (
+            args.sources
+            or [url.strip() for url in env_sources.split(',') if url.strip()]
+            or list(DEFAULT_SOURCE_URLS)
+        )
+        all_channels = []
+        for url in source_urls:
+            all_channels.extend(fetch_channel_list_from_url(url))
+
     print(f"合并后总共有 {len(all_channels)} 个频道源")
-    
     if not all_channels:
-        print("错误: 没有获取到任何频道源")
-        return
-    
-    # 3. 使用模板标准化频道名称
+        print("错误: 没有获取到任何频道源，请检查源 URL 或网络连接")
+        return 1
+
+    # 使用模板标准化频道名称；模板外的频道统一归入“其它”，不再丢弃
     print("\n使用模板标准化频道名称...")
     standardized_channels = []
-    unmatched_channels = []
-    
+    unmatched_count = 0
     for channel_name, channel_url in all_channels:
         main_channel = template.get_main_channel(channel_name)
-        if main_channel in template.main_channels or main_channel == channel_name:
+        if main_channel in template.main_channels:
             standardized_channels.append((main_channel, channel_url))
         else:
-            unmatched_channels.append((channel_name, channel_url))
-    
-    print(f"标准化后频道: {len(standardized_channels)} 个")
-    print(f"未匹配频道: {len(unmatched_channels)} 个")
-    
-    # 4. 合并未匹配频道到"其它"分类
-    for channel_name, channel_url in unmatched_channels:
-        standardized_channels.append((channel_name, channel_url))
-        if channel_name not in template.main_channels:
-            template.main_channels[channel_name] = "其它"
-            if channel_name not in template.category_channels["其它"]:
-                template.category_channels["其它"].append(channel_name)
-    
-    # 5. 进行速度测试
+            template.add_unmatched_channel(channel_name)
+            standardized_channels.append((channel_name, channel_url))
+            unmatched_count += 1
+
+    print(f"标准化后频道源: {len(standardized_channels)} 个")
+    print(f"模板外已归入“其它”: {unmatched_count} 个")
+
     print("\n开始速度测试...")
-    all_channels_with_speeds, stats = batch_speed_test_optimized(standardized_channels, template)
-    
-    # 6. 保存输出文件
+    all_channels_with_speeds, _stats = batch_speed_test_optimized(
+        standardized_channels, template, skip_speedtest=args.skip_speedtest
+    )
+
     print("\n生成输出文件...")
-    epg_url = "https://gh-proxy.com/https://raw.githubusercontent.com/adminouyang/231006/refs/heads/main/py/TV/EPG/epg.xml"
-    txt_file, m3u_file = save_freetv_files(all_channels_with_speeds, template, epg_url)
-    
-    # 7. 输出统计信息
+    txt_file, m3u_file, written_channels, written_sources = save_freetv_files(
+        all_channels_with_speeds, template, DEFAULT_EPG_URL, output_dir=args.output_dir
+    )
+
     print("\n" + "=" * 60)
     print("处理完成!")
     print("=" * 60)
-    
-    # 统计每个频道有多少个源
-    channel_source_counts = []
-    for main_channel, sources in all_channels_with_speeds.items():
-        channel_source_counts.append((main_channel, len(sources)))
-    
-    # 按源数量排序
-    channel_source_counts.sort(key=lambda x: x[1], reverse=True)
-    
-    print(f"原始源数: {len(all_channels)}")
-    print(f"通过测速的频道数: {len(all_channels_with_speeds)}")
-    print(f"通过测速的源数: {sum(len(sources) for sources in all_channels_with_speeds.values())}")
-    print(f"通过率: {sum(len(sources) for sources in all_channels_with_speeds.values())/len(all_channels)*100:.1f}%")
-    
-    # 按分类统计
+    print(f"原始频道源: {len(all_channels)}")
+    print(f"测速后频道数: {len(all_channels_with_speeds)}")
+    print(f"写入文件频道数: {written_channels}")
+    print(f"写入文件源数: {written_sources}")
+
     print("\n分类统计:")
     for category in template.categories:
-        if category in template.category_channels:
-            total_channels = len(template.category_channels[category])
-            available_channels = [c for c in template.category_channels[category] if c in all_channels_with_speeds]
-            available_sources = sum(len(all_channels_with_speeds[c]) for c in available_channels)
-            if total_channels > 0:
-                print(f"  {category}: {len(available_channels)}/{total_channels} 个频道, {available_sources} 个源")
-    
-    # 显示源最多的10个频道
+        configured = template.category_channels.get(category, [])
+        if not configured:
+            continue
+        available = [c for c in configured if c in all_channels_with_speeds]
+        source_count = sum(len(all_channels_with_speeds[c]) for c in available)
+        print(f"  {category}: {len(available)}/{len(configured)} 个频道, {source_count} 个源")
+
+    channel_source_counts = [
+        (channel, len(sources)) for channel, sources in all_channels_with_speeds.items()
+    ]
+    channel_source_counts.sort(key=lambda item: (-item[1], item[0]))
     print("\n源最多的10个频道:")
-    for i, (channel, count) in enumerate(channel_source_counts[:10], 1):
-        category = template.get_category(channel)
-        print(f"  {i:2d}. {channel[:30]:<30} - {count:3d} 个源 ({category})")
-    
-    print(f"\n输出文件:")
+    for index, (channel, count) in enumerate(channel_source_counts[:10], 1):
+        print(f"  {index:2d}. {channel[:30]:<30} - {count:3d} 个源 ({template.get_category(channel)})")
+
+    print("\n输出文件:")
     print(f"  {txt_file}")
     print(f"  {m3u_file}")
     print("=" * 60)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
