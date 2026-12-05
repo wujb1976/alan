@@ -20,7 +20,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TEMPLATE_FILE = os.path.join(SCRIPT_DIR, "dome.txt")
 DEFAULT_OUTPUT_DIR = SCRIPT_DIR
 DEFAULT_SOURCE_URLS = [
-    "https://gitee.com/lwr851/live/blob/master/iptv.m3u",
+    "https://live.hacks.tools/tv/iptv4.txt",
 ]
 DEFAULT_EPG_URL = (
     "https://gh-proxy.com/https://raw.githubusercontent.com/adminouyang/231006/"
