@@ -20,7 +20,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TEMPLATE_FILE = os.path.join(SCRIPT_DIR, "dome.txt")
 DEFAULT_OUTPUT_DIR = SCRIPT_DIR
 DEFAULT_SOURCE_URLS = [
-    "https://live.iptv-free.com/iptv/languages/zho.m3u",
+    "https://raw.githubusercontent.com/Supprise0901/TVBox_live/refs/heads/main/live.txt",
 ]
 DEFAULT_EPG_URL = (
     "https://gh-proxy.com/https://raw.githubusercontent.com/adminouyang/231006/"
