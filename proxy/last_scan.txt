@@ -1,5 +1,5 @@
-last_scan: 2026-12-05 01:01:46
-scanned_ips: 3328
+last_scan: 2026-12-09 01:51:08
+scanned_ips: 4096
 valid_ips: 0
 regions: 0
 channel_lines: 0
